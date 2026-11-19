@@ -8,3 +8,7 @@ lab5/src/mutex_no_lock
 lab5/src/mutex_with_lock
 lab5/src/factorial
 lab5/src/deadlock
+# Бинарники 6-й лабы
+lab6/src/client
+lab6/src/server
+lab6/src/servers.txt

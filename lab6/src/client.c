@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <stdint.h>
+#include <pthread.h>
 
 #include <errno.h>
 #include <getopt.h>
@@ -12,23 +14,22 @@
 #include <sys/socket.h>
 #include <sys/types.h>
 
+#include "common.h" 
+
 struct Server {
   char ip[255];
   int port;
 };
 
-uint64_t MultModulo(uint64_t a, uint64_t b, uint64_t mod) {
-  uint64_t result = 0;
-  a = a % mod;
-  while (b > 0) {
-    if (b % 2 == 1)
-      result = (result + a) % mod;
-    a = (a * 2) % mod;
-    b /= 2;
-  }
-
-  return result % mod;
-}
+// Структура для потока (чтобы передать данные в функцию)
+struct ThreadArgs {
+    struct Server server;
+    uint64_t begin;
+    uint64_t end;
+    uint64_t mod;
+    uint64_t *global_result;
+    pthread_mutex_t *mutex;
+};
 
 bool ConvertStringToUI64(const char *str, uint64_t *val) {
   char *end = NULL;
@@ -45,10 +46,67 @@ bool ConvertStringToUI64(const char *str, uint64_t *val) {
   return true;
 }
 
+void* connect_to_server(void *arg) {
+    struct ThreadArgs *args = (struct ThreadArgs*)arg;
+    struct hostent *hostname = gethostbyname(args->server.ip);
+    if (hostname == NULL) {
+        fprintf(stderr, "gethostbyname failed with %s\n", args->server.ip);
+        return NULL;
+    }
+
+    struct sockaddr_in server;
+    server.sin_family = AF_INET;
+    server.sin_port = htons(args->server.port);
+    server.sin_addr.s_addr = *((unsigned long *)hostname->h_addr);
+
+    int sck = socket(AF_INET, SOCK_STREAM, 0);
+    if (sck < 0) {
+        fprintf(stderr, "Socket creation failed!\n");
+        return NULL;
+    }
+
+    if (connect(sck, (struct sockaddr *)&server, sizeof(server)) < 0) {
+        fprintf(stderr, "Connection failed to %s:%d\n", args->server.ip, args->server.port);
+        close(sck);
+        return NULL;
+    }
+
+    // Отправляем задачу (begin, end, mod)
+    char task[sizeof(uint64_t) * 3];
+    memcpy(task, &args->begin, sizeof(uint64_t));
+    memcpy(task + sizeof(uint64_t), &args->end, sizeof(uint64_t));
+    memcpy(task + 2 * sizeof(uint64_t), &args->mod, sizeof(uint64_t));
+
+    if (send(sck, task, sizeof(task), 0) < 0) {
+        fprintf(stderr, "Send failed\n");
+        close(sck);
+        return NULL;
+    }
+
+    // Получаем ответ
+    char response[sizeof(uint64_t)];
+    if (recv(sck, response, sizeof(response), 0) < 0) {
+        fprintf(stderr, "Recieve failed\n");
+        close(sck);
+        return NULL;
+    }
+
+    uint64_t answer = 0;
+    memcpy(&answer, response, sizeof(uint64_t));
+
+    // Обновляем общий результат под защитой мьютекса
+    pthread_mutex_lock(args->mutex);
+    *args->global_result = MultModulo(*args->global_result, answer, args->mod);
+    pthread_mutex_unlock(args->mutex);
+
+    close(sck);
+    return NULL;
+}
+
 int main(int argc, char **argv) {
   uint64_t k = -1;
   uint64_t mod = -1;
-  char servers[255] = {'\0'}; // TODO: explain why 255
+  char servers[255] = {'\0'}; 
 
   while (true) {
     int current_optind = optind ? optind : 1;
@@ -69,14 +127,11 @@ int main(int argc, char **argv) {
       switch (option_index) {
       case 0:
         ConvertStringToUI64(optarg, &k);
-        // TODO: your code here
         break;
       case 1:
         ConvertStringToUI64(optarg, &mod);
-        // TODO: your code here
         break;
       case 2:
-        // TODO: your code here
         memcpy(servers, optarg, strlen(optarg));
         break;
       default:
@@ -99,65 +154,61 @@ int main(int argc, char **argv) {
   }
 
   // TODO: for one server here, rewrite with servers from file
-  unsigned int servers_num = 1;
-  struct Server *to = malloc(sizeof(struct Server) * servers_num);
-  // TODO: delete this and parallel work between servers
-  to[0].port = 20001;
-  memcpy(to[0].ip, "127.0.0.1", sizeof("127.0.0.1"));
-
-  // TODO: work continiously, rewrite to make parallel
-  for (int i = 0; i < servers_num; i++) {
-    struct hostent *hostname = gethostbyname(to[i].ip);
-    if (hostname == NULL) {
-      fprintf(stderr, "gethostbyname failed with %s\n", to[i].ip);
-      exit(1);
-    }
-
-    struct sockaddr_in server;
-    server.sin_family = AF_INET;
-    server.sin_port = htons(to[i].port);
-    server.sin_addr.s_addr = *((unsigned long *)hostname->h_addr);
-
-    int sck = socket(AF_INET, SOCK_STREAM, 0);
-    if (sck < 0) {
-      fprintf(stderr, "Socket creation failed!\n");
-      exit(1);
-    }
-
-    if (connect(sck, (struct sockaddr *)&server, sizeof(server)) < 0) {
-      fprintf(stderr, "Connection failed\n");
-      exit(1);
-    }
-
-    // TODO: for one server
-    // parallel between servers
-    uint64_t begin = 1;
-    uint64_t end = k;
-
-    char task[sizeof(uint64_t) * 3];
-    memcpy(task, &begin, sizeof(uint64_t));
-    memcpy(task + sizeof(uint64_t), &end, sizeof(uint64_t));
-    memcpy(task + 2 * sizeof(uint64_t), &mod, sizeof(uint64_t));
-
-    if (send(sck, task, sizeof(task), 0) < 0) {
-      fprintf(stderr, "Send failed\n");
-      exit(1);
-    }
-
-    char response[sizeof(uint64_t)];
-    if (recv(sck, response, sizeof(response), 0) < 0) {
-      fprintf(stderr, "Recieve failed\n");
-      exit(1);
-    }
-
-    // TODO: from one server
-    // unite results
-    uint64_t answer = 0;
-    memcpy(&answer, response, sizeof(uint64_t));
-    printf("answer: %llu\n", answer);
-
-    close(sck);
+    // Читаем файл со списком серверов
+  FILE *f = fopen(servers, "r");
+  if (!f) {
+      fprintf(stderr, "Cannot open servers file: %s\n", servers);
+      return 1;
   }
+  
+  unsigned int servers_num = 0;
+  struct Server *to = malloc(sizeof(struct Server) * 100); // Максимум 100 серверов
+  char line[255];
+  
+  while (fgets(line, sizeof(line), f)) {
+      char ip[255];
+      int port;
+      if (sscanf(line, "%[^:]:%d", ip, &port) == 2) {
+          strcpy(to[servers_num].ip, ip);
+          to[servers_num].port = port;
+          servers_num++;
+      }
+  }
+  fclose(f);
+
+  if (servers_num == 0) {
+      fprintf(stderr, "No servers in file\n");
+      return 1;
+  }
+
+  // Создаем потоки (по одному на каждый сервер)
+  pthread_t threads[servers_num];
+  struct ThreadArgs args[servers_num];
+  uint64_t global_result = 1;
+  pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+
+  // Делим факториал на части
+  uint64_t step = k / servers_num;
+
+  for (unsigned int i = 0; i < servers_num; i++) {
+      args[i].server = to[i];
+      args[i].begin = i * step + 1;
+      args[i].end = (i == servers_num - 1) ? k : (i + 1) * step;
+      args[i].mod = mod;
+      args[i].global_result = &global_result;
+      args[i].mutex = &mutex;
+
+      if (pthread_create(&threads[i], NULL, connect_to_server, &args[i]) != 0) {
+          perror("pthread_create");
+      }
+  }
+
+  // Ждем, пока все потоки (серверы) закончат
+  for (unsigned int i = 0; i < servers_num; i++) {
+      pthread_join(threads[i], NULL);
+  }
+
+  printf("answer: %llu\n", global_result);
   free(to);
 
   return 0;
