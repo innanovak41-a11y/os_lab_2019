@@ -12,3 +12,8 @@ lab5/src/deadlock
 lab6/src/client
 lab6/src/server
 lab6/src/servers.txt
+# Бинарники 7-й лабы
+lab7/src/tcpclient
+lab7/src/tcpserver
+lab7/src/udpclient
+lab7/src/udpserver
