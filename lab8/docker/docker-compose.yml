@@ -1,0 +1,26 @@
+# LocalStack требует платную лицензию с 2026 года.
+# Для стенда используется Moto Server (Python, S3-совместимый мок).
+# Ниже — закомментированная конфигурация LocalStack для справки.
+#
+# services:
+#   localstack:
+#     image: localstack/localstack:latest
+#     ports:
+#       - "127.0.0.1:4566:4566"
+#     environment:
+#       - SERVICES=s3
+#       - LOCALSTACK_AUTH_TOKEN=${LOCALSTACK_AUTH_TOKEN}
+#     volumes:
+#       - localstack-data:/var/lib/localstack
+
+services:
+  moto-s3:
+    image: motoserver/moto:latest
+    container_name: s3-lab8
+    ports:
+      - "127.0.0.1:4566:5000"
+    environment:
+      - AWS_ACCESS_KEY_ID=test
+      - AWS_SECRET_ACCESS_KEY=test
+      - AWS_DEFAULT_REGION=us-east-1
+    restart: unless-stopped
